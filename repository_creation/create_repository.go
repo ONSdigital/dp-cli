@@ -3,6 +3,7 @@ package repository_creation
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -43,7 +44,12 @@ func RunGenerateRepo(cmd *cobra.Command, args []string) error {
 	branchStrategyInput, _ := cmd.Flags().GetString("strategy")
 	branchStrategy := strings.ToLower(strings.TrimSpace(branchStrategyInput))
 	teamSlugsInput, _ := cmd.Flags().GetString("team-slugs")
-	_, err = GenerateGithub(nameOfApp, "", "", token, branchStrategy, teamSlugsInput)
+	visibility, _ := cmd.Flags().GetString("visibility")
+	_, err = GenerateGithub(nameOfApp, "", "", token, branchStrategy, teamSlugsInput, visibility)
+	if errors.Is(err, ErrCreationCancelled) {
+		cmd.Println(CreationCancelledMessage)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -54,8 +60,11 @@ func RunGenerateRepo(cmd *cobra.Command, args []string) error {
 // GenerateGithub is the entry point to generating the repository
 //
 //nolint:gocritic // legacy code - will be replaced with templates
-func GenerateGithub(name, description string, projectType project_generation.ProjectType, personalAccessToken, branchStrategy string, teamSlugsInput string) (cloneUrl string, err error) {
-	accessToken, repoName, repoDescription, defaultBranch, repoTeamSlugsInput := getConfigurationsForNewRepo(name, description, projectType, personalAccessToken, branchStrategy, teamSlugsInput)
+func GenerateGithub(name, description string, projectType project_generation.ProjectType, personalAccessToken, branchStrategy string, teamSlugsInput, visibility string) (cloneUrl string, err error) {
+	accessToken, repoName, repoDescription, defaultBranch, repoTeamSlugsInput, repoVisibility, err := getConfigurationsForNewRepo(name, description, projectType, personalAccessToken, branchStrategy, teamSlugsInput, visibility)
+	if err != nil {
+		return "", err
+	}
 	ctx := context.Background()
 	ts := oauth2.StaticTokenSource(
 		&oauth2.Token{AccessToken: accessToken},
@@ -81,9 +90,9 @@ func GenerateGithub(name, description string, projectType project_generation.Pro
 		Description:   github.String(repoDescription),
 		DefaultBranch: github.String(defaultBranch),
 		MasterBranch:  github.String(mainBranch),
-		Private:       github.Bool(false),
 		HasWiki:       github.Bool(false),
 		HasProjects:   github.Bool(false),
+		Visibility:    github.String(repoVisibility),
 		AutoInit:      github.Bool(true),
 	}
 	log.Info(ctx, "repo", log.Data{
@@ -283,10 +292,13 @@ func createRepo(ctx context.Context, client *github.Client, repo *github.Reposit
 }
 
 // getConfigurationsForNewRepo gets required configuration information from the end user
-func getConfigurationsForNewRepo(name, description string, projType project_generation.ProjectType, personalAccessToken, branchStrategy, teamSlugsInput string) (accessToken, repoName, repoDescription, defaultBranch, repoTeamSlugsInput string) {
+//
+//nolint:gocritic // preserve the existing return values with visibility and error
+func getConfigurationsForNewRepo(name, description string, projType project_generation.ProjectType, personalAccessToken, branchStrategy, teamSlugsInput, visibility string) (accessToken, repoName, repoDescription, defaultBranch, repoTeamSlugsInput, repoVisibility string, err error) {
 	ctx := context.Background()
 
 	defaultBranch = "develop"
+
 	if personalAccessToken == "" {
 		token, exists := os.LookupEnv("GITHUB_PERSONAL_ACCESS_TOKEN")
 		if exists {
@@ -324,7 +336,11 @@ func getConfigurationsForNewRepo(name, description string, projType project_gene
 		prompt := "Please set at least one team in a comma separated list who will be responsible for this repo."
 		teamSlugsInput = PromptForInput(prompt)
 	}
-	return accessToken, repoName, repoDescription, defaultBranch, teamSlugsInput
+	repoVisibility, err = selectVisibility(visibility, os.Stdin, os.Stdout)
+	if err != nil {
+		return "", "", "", "", "", "", err
+	}
+	return accessToken, repoName, repoDescription, defaultBranch, teamSlugsInput, repoVisibility, nil
 }
 
 // PromptForInput gives a user a message and expect input to be provided
