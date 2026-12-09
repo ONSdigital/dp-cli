@@ -17,6 +17,12 @@ If using macOS, you can install using `brew`:
   brew tap ONSdigital/homebrew-dp-cli git@github.com:ONSdigital/homebrew-dp-cli
   ```
 
+- Mark tap as trusted
+
+  ```shell
+  brew trust onsdigital/dp-cli
+  ```
+
 - Run brew install
 
    ```shell
